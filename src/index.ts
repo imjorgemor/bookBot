@@ -67,13 +67,29 @@ async function book(
     // Handoff done = the sidebar's "Reserva de pista" menu exists (it's on every booking-site page).
     await bookingsBtn.click();
     await page.locator("#liReservas").waitFor({ state: "attached", timeout: TIMEOUT * 3 });
-    // Padel page: don't wait for the full load (it can hang), only for the date field
-    await page.goto(
-      "https://clubmetropolitan.provis.es/Reservas/ActividadesLibresHorariosZonas?idActividadLibre=137&integration=False&publico=False&idtipoCliente=0",
-      { waitUntil: "commit" },
-    );
+    // Padel page: don't wait for the full load (it can hang), only for the date field.
+    // If the page gets stuck without it (seen right before a court opens), reload and try again.
     const dateField = page.locator("#dateAALL");
-    await dateField.waitFor({ state: "visible", timeout: TIMEOUT * 2 });
+    for (let attempt = 1; ; attempt++) {
+      const shown = await page
+        .goto(
+          "https://clubmetropolitan.provis.es/Reservas/ActividadesLibresHorariosZonas?idActividadLibre=137&integration=False&publico=False&idtipoCliente=0",
+          { waitUntil: "commit", timeout: TIMEOUT },
+        )
+        .then(() => console.log(`On booking site: ${page.url()}`))
+        .then(() => dateField.waitFor({ state: "visible", timeout: TIMEOUT }))
+        .then(
+          () => true,
+          () => false,
+        );
+      if (shown) break;
+      // Give up after 4 tries, or when the court is about to open (no time left to book)
+      const tooLate = opensAt !== undefined && Date.now() > opensAt - 20_000;
+      if (attempt >= 4 || tooLate) {
+        throw new Error(`Padel page never showed the date field (${attempt} tries)`);
+      }
+      console.log(`Padel page stuck without the date field, reloading (try ${attempt + 1})`);
+    }
     console.log("On booking paddle page");
 
     // Date: open the calendar. Its script may not be ready yet, so click until it shows.
