@@ -291,7 +291,7 @@ async function run() {
             next.opensAt,
           );
           // Same email as the club's own confirmation, with the sheet user's name ("jorge - 3" → "jorge").
-          // Sent to every user, so everyone knows which court was booked (failures only go to r.user).
+          // Sent to every user, so everyone knows which court was booked (failures too).
           const vars = { name: r.user.split("-")[0]!.trim(), pista, date, hour: r.hour };
           await notifyAll(
             successSubject(vars),
@@ -301,7 +301,7 @@ async function run() {
         } catch (err) {
           const reason = (err as Error).message ?? String(err);
           console.error(`Book failed for ${r.user}: ${reason}`);
-          await notify(r.user, `❌ Booking failed: ${court}`, reason);
+          await notifyAll(`❌ Booking failed: ${r.user.split("-")[0]!.trim()}, ${court}`, reason);
         }
       }),
     );

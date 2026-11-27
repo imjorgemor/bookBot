@@ -45,7 +45,7 @@ export async function notify(user: string, subject: string, text: string, html?:
 }
 
 // Email every user (each one with a METRO_EMAIL_<n> or NOTIFY_EMAIL_<n>), one email each.
-// Used for booking confirmations, so everyone knows which court was booked.
+// Used for every booking email (confirmed or failed), so everyone knows what happened.
 export async function notifyAll(subject: string, text: string, html?: string) {
   const users = new Set(
     Object.keys(Bun.env).flatMap((k) => k.match(/^(?:METRO|NOTIFY)_EMAIL_(\d+)$/)?.[1] ?? []),
