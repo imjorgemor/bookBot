@@ -1,6 +1,6 @@
 import { chromium } from "playwright";
 import { htmlSuccessEmail, plainTextSuccessEmail, successSubject } from "./email-templates";
-import { notify, userNumber } from "./notify";
+import { notify, notifyAll, userNumber } from "./notify";
 
 // Env vars. Each user's login is METRO_EMAIL_<n> / METRO_PASSWORD_<n>, n from the sheet ("jorge - 3").
 // Emails: see src/notify.ts.
@@ -290,10 +290,10 @@ async function run() {
             next.daysAhead,
             next.opensAt,
           );
-          // Same email as the club's own confirmation, with the sheet user's name ("jorge - 3" → "jorge")
+          // Same email as the club's own confirmation, with the sheet user's name ("jorge - 3" → "jorge").
+          // Sent to every user, so everyone knows which court was booked (failures only go to r.user).
           const vars = { name: r.user.split("-")[0]!.trim(), pista, date, hour: r.hour };
-          await notify(
-            r.user,
+          await notifyAll(
             successSubject(vars),
             plainTextSuccessEmail(vars),
             htmlSuccessEmail(vars),
