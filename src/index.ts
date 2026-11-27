@@ -318,14 +318,17 @@ function isJustBeforeOpening() {
 // Test: log in as user n and find a free court tomorrow at 07:00 (usually free), without booking.
 // Also emails the result, so it checks the email setup too.
 const TEST_HOUR = "07:00";
+// Test emails only go to user 3 (jorge, who runs the tests), whichever user is tested.
+// The other users only get real booking emails, so testing doesn't spam them.
+const TEST_EMAIL_USER = "3";
 const test = async (n: string) => {
   try {
     const { message } = await book(loginFor(n), TEST_HOUR, 1);
-    await notify(n, "🧪 bookBot test OK", message);
+    await notify(TEST_EMAIL_USER, `🧪 bookBot test OK (user ${n})`, message);
   } catch (err) {
     const reason = (err as Error).message ?? String(err);
     console.error(`Test failed: ${reason}`);
-    await notify(n, "🧪 bookBot test failed", reason);
+    await notify(TEST_EMAIL_USER, `🧪 bookBot test failed (user ${n})`, reason);
   }
 };
 
