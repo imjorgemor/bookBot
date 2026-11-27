@@ -14,8 +14,9 @@ const OPENS_DAYS_BEFORE = 3;
 const SLOT_MINUTES = 30;
 // Click this long after the court opens, in case the club's clock is slightly behind ours
 const OPEN_BUFFER_MS = 250;
-// Start logging in this long before the court opens, so the session doesn't sit idle (prep takes ~15-60 s)
-const LOGIN_BEFORE_MS = 150_000;
+// Start logging in this long before the court opens. 3 min = right when cron-job.org calls at :57:
+// just before a court opens the club's site gets very slow (login and handoff took 40 s+), so use all the time.
+const LOGIN_BEFORE_MS = 180_000;
 // Only book when called at most this long before a court opens. Avoids accidental bookings.
 const MAX_WAIT_MS = 10 * 60_000;
 // Not needed to book: skip them to load pages faster
@@ -56,8 +57,9 @@ async function book(
     await page.click("#wp-submit");
 
     // Logged in = the bookings button exists (it's only on the profile page)
+    // (the club's site can take 15 s+ to log in just before a court opens)
     const bookingsBtn = page.locator(".botonarea-item.bookings");
-    await bookingsBtn.waitFor({ state: "visible", timeout: TIMEOUT });
+    await bookingsBtn.waitFor({ state: "visible", timeout: TIMEOUT * 3 });
     console.log(`Logged in: ${page.url()}`);
 
     // Cookie banner on the booking site: accept it whenever it shows up (it can cover buttons)
