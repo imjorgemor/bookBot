@@ -1,5 +1,5 @@
-// Emails via Resend: RESEND_API_KEY, and NOTIFY_EMAIL_<n> for each user who wants them (several
-// addresses separated by commas). Users without NOTIFY_EMAIL_<n> get no email.
+// Emails via Resend: RESEND_API_KEY. User n's emails go to NOTIFY_EMAIL_<n> if set (several
+// addresses separated by commas), otherwise to their club login METRO_EMAIL_<n>.
 const { RESEND_API_KEY, NOTIFY_FROM } = Bun.env;
 
 // Sender on the domain verified in Resend (NOTIFY_FROM overrides it)
@@ -12,9 +12,9 @@ export const userNumber = (user: string) => user.split("-").pop()!.trim();
 // Never throws: a failed email must not stop a booking.
 export async function notify(user: string, subject: string, text: string, html?: string) {
   const n = userNumber(user);
-  const to = Bun.env[`NOTIFY_EMAIL_${n}`];
+  const to = Bun.env[`NOTIFY_EMAIL_${n}`] || Bun.env[`METRO_EMAIL_${n}`];
   if (!to) {
-    console.log(`No email for user ${n} (no NOTIFY_EMAIL_${n})`);
+    console.log(`No email for user ${n} (no NOTIFY_EMAIL_${n} or METRO_EMAIL_${n})`);
     return false;
   }
   if (!RESEND_API_KEY) {
