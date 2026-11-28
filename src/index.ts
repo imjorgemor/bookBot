@@ -10,15 +10,16 @@ const { SHEET_URL, PORT } = Bun.env as Record<"SHEET_URL" | "PORT", string>;
 const TIMEOUT = 15000;
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 // The club opens each court exactly 72 h (3 days) before it starts: Sunday 13:00 opens Thursday 13:00.
-// cron-job.org calls /book every hour at :57; the bot books the sheet rows whose court opens at the next :00.
+// cron-job.org calls /book every hour at :56; the bot books the sheet rows whose court opens at the next :00.
 const OPENS_DAYS_BEFORE = 3;
-// Courts start at :00 and :30, so they also open at :00 and :30 (a :30 row needs a trigger at :27)
+// Courts start at :00 and :30, so they also open at :00 and :30 (a :30 row needs a trigger at :26)
 const SLOT_MINUTES = 30;
 // Click this long after the court opens, in case the club's clock is slightly behind ours
 const OPEN_BUFFER_MS = 250;
-// Start logging in this long before the court opens. 3 min = right when cron-job.org calls at :57:
-// just before a court opens the club's site gets very slow (login and handoff took 40 s+), so use all the time.
-const LOGIN_BEFORE_MS = 180_000;
+// Start logging in this long before the court opens. 4 min = right when cron-job.org calls at :56.
+// Just before a court opens the club's site gets very slow (login and handoff took 40 s+), so start
+// early. Not earlier than :56: the club logs you out after 10 min without activity.
+const LOGIN_BEFORE_MS = 240_000;
 // Only book when called at most this long before a court opens. Avoids accidental bookings.
 const MAX_WAIT_MS = 10 * 60_000;
 // Not needed to book: skip them to load pages faster
@@ -50,18 +51,35 @@ async function book(
     return skip ? route.abort() : route.continue();
   });
   try {
-    // Login (don't wait for the full page load, only for the HTML)
-    await page.goto("https://clubmetropolitan.com/socios/login?referer=%2Fsocios%2Fperfil%2F", {
-      waitUntil: "domcontentloaded",
-    });
-    await page.fill("#email", login.email);
-    await page.fill("#pwd", login.password);
-    await page.click("#wp-submit");
-
-    // Logged in = the bookings button exists (it's only on the profile page)
-    // (the club's site can take 15 s+ to log in just before a court opens)
+    // Login (don't wait for the full page load, only for the HTML).
+    // Logged in = the bookings button exists (it's only on the profile page).
+    // Just before a court opens the club's site can hang (blank login page, password box not ready,
+    // profile taking 15 s+), so if a try fails, load the login page again while there's time left.
     const bookingsBtn = page.locator(".botonarea-item.bookings");
-    await bookingsBtn.waitFor({ state: "visible", timeout: TIMEOUT * 3 });
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await page.goto("https://clubmetropolitan.com/socios/login?referer=%2Fsocios%2Fperfil%2F", {
+          waitUntil: "domcontentloaded",
+          timeout: TIMEOUT * 2,
+        });
+        // A slow earlier try may have logged in after all: then this shows the profile, not the form
+        const emailField = page.locator("#email");
+        await emailField.or(bookingsBtn).first().waitFor({ state: "visible", timeout: TIMEOUT });
+        if (!(await bookingsBtn.isVisible())) {
+          await emailField.fill(login.email, { timeout: TIMEOUT });
+          await page.fill("#pwd", login.password, { timeout: TIMEOUT });
+          await page.click("#wp-submit", { timeout: TIMEOUT });
+        }
+        await bookingsBtn.waitFor({ state: "visible", timeout: TIMEOUT * 3 });
+        break;
+      } catch (err) {
+        // Give up after 3 tries, or when there's no time left to reach the padel page before it opens
+        const tooLate = opensAt !== undefined && Date.now() > opensAt - 90_000;
+        if (attempt >= 3 || tooLate) throw err;
+        const reason = String((err as Error)?.message ?? err).split("\n")[0];
+        console.log(`Login try ${attempt} failed (${reason}), trying again`);
+      }
+    }
     console.log(`Logged in: ${page.url()}`);
 
     // Cookie banner on the booking site: accept it whenever it shows up (it can cover buttons)
@@ -215,7 +233,7 @@ function madridTime(t: number) {
 const pad = (n: number) => String(n).padStart(2, "0");
 
 // The next court opening after now: when it opens (opensAt) and the court it opens (day + hour,
-// 3 days later). E.g. called Thursday 12:57 → opens Thursday 13:00, court Sunday 13:00.
+// 3 days later). E.g. called Thursday 12:56 → opens Thursday 13:00, court Sunday 13:00.
 function nextOpening(now = Date.now()) {
   const m = madridParts(now);
   const secOfDay = m.hour * 3600 + m.minute * 60 + m.second;
@@ -312,7 +330,7 @@ async function run() {
   }
 }
 
-// Only book when a court opens within MAX_WAIT_MS (the trigger fires at :57). Avoids accidental bookings.
+// Only book when a court opens within MAX_WAIT_MS (the trigger fires at :56). Avoids accidental bookings.
 function isJustBeforeOpening() {
   return nextOpening().opensAt - Date.now() <= MAX_WAIT_MS;
 }
@@ -345,7 +363,7 @@ if (Bun.argv.includes("--test")) {
   process.exit();
 }
 
-// Server: an outside timer calls GET /book every hour at :57 Madrid.
+// Server: an outside timer calls GET /book every hour at :56 Madrid.
 // The request wakes the service (Railway serverless), we answer at once and book in the background.
 let running = false;
 Bun.serve({

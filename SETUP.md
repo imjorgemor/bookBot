@@ -113,25 +113,25 @@ One visit to the Railway dashboard (🤖 you can open it with `railway open`):
 
 ## Step 5: The nightly timer 👤
 
-The bot sleeps all day (Serverless), and **nothing on Railway can wake it at a set time**. Railway's own cron doesn't work with Serverless on the free plan. An outside timer has to call it every night at 23:55. cron-job.org does that for free. Without this step, **nothing is ever booked**.
+The bot sleeps all day (Serverless), and **nothing on Railway can wake it at a set time**. Railway's own cron doesn't work with Serverless on the free plan. An outside timer has to call it every hour at :56. cron-job.org does that for free. Without this step, **nothing is ever booked**.
 
 1. Create an account at https://cron-job.org and confirm your email.
 2. **Create cronjob**:
    - **Title:** `bookBot`
    - **URL:** `APP_URL/book` (🤖 give them the exact URL to copy)
-   - **Schedule:** every day at **23:55**
+   - **Schedule:** custom expression `56 * * * *` (every hour at :56; `26,56 * * * *` if anyone books :30 courts)
    - **Time zone:** **Europe/Madrid**
    - Save.
-3. Click **Test run** (**not between 23:00 and 23:59**: at that hour it would start the real booking). The response should be `Skip: not 23:xx in Madrid`. That's correct: the timer reaches the bot, and the bot only books when called between 23:00 and 23:59 Madrid time.
-4. 🤖 The next morning, check that the timer really fired: `railway logs --service bookbot --lines 50` should show `Target: …` (or `Nothing to do: …`) around 23:55. If it only shows `Starting Container` / `Stopping Container` with no `Target` line, the timer isn't calling `/book`.
+3. Click **Test run** between :05 and :45 past the hour. The response should be `Skip: no court opens in the next 10 min`. That's correct: the timer reaches the bot, and the bot only books when called just before a court opens.
+4. 🤖 The next morning, check that the timer really fired: `railway logs --service bookbot --lines 50` should show `Target: …` (or `Nothing to do: …`) around :56. If it only shows `Starting Container` / `Stopping Container` with no `Target` line, the timer isn't calling `/book`.
 
 ---
 
 ## Done 🎉
 
-- **23:55:** the timer wakes the bot. It checks the sheet for the day 3 days later (Thursday night → Sunday).
-- If there's a row, at **23:57:30** it logs in, finds the first free court at that hour, and waits (logging in later keeps the session fresh).
-- **00:00:** it books. You get the club's usual confirmation.
+- **Every hour at :56:** the timer wakes the bot. Courts open 72 h before they start, so it checks the sheet for the court that opens at the next :00 (e.g. Thursday 12:56 → Sunday 13:00).
+- If there's a row, it logs in right away, finds the first free court at that hour, and waits (the club logs you out after 10 min idle, so not earlier).
+- **:00:00.250:** it books. Everyone gets one email with the result.
 - **To change what it books, just edit the sheet.**
 
 To check a night's result, ask Claude in this folder: "did last night's booking work?" (🤖 run `railway logs --service bookbot --lines 50` and look for `Booked …`).
@@ -154,7 +154,7 @@ Read the logs with `railway logs --service bookbot --lines 50`.
 | `Run failed` / CSV errors | Can't read the sheet | Check sharing and `SHEET_URL` (`railway variables --service bookbot`) |
 | `/test` returns `OK` | Old version still running | Wait. If a new deployment stays stuck, remove the old **Active** one in the dashboard (deployment → **⋮** → **Remove**) and call `APP_URL/` |
 | `Already running` | A test or booking is running | Wait 1 minute |
-| `Stopping Container` before 00:00 | Slept mid-run | Check the timer is 23:55, Europe/Madrid |
+| `Stopping Container` before :00 | Slept mid-run | Check the timer is `56 * * * *`, Europe/Madrid |
 
 Never set a `TEST_ON_START` variable: it makes the nightly booking skip. Use `APP_URL/test`.
 

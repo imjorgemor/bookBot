@@ -15,5 +15,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 COPY tsconfig.json ./
 COPY src ./src
 
-# Web server: a call to /book at 23:55 Madrid wakes it, it books at 00:00
+# Web server: a call to /book every hour at :56 Madrid wakes it, it books at the next :00
 CMD ["bun", "src/index.ts"]
