@@ -1,5 +1,4 @@
-// Emails via Resend: RESEND_API_KEY. User n's address is NOTIFY_EMAIL_<n> if set (several
-// addresses separated by commas), otherwise their club login METRO_EMAIL_<n>.
+// Emails via Resend: RESEND_API_KEY. Each user n gets emails at their club login, METRO_EMAIL_<n>.
 import { redact } from "./secrets";
 
 const { RESEND_API_KEY, NOTIFY_FROM } = Bun.env;
@@ -10,12 +9,11 @@ const DEFAULT_FROM = "bookBot <bot@paravosotrosjugadores.xyz>";
 // User "jorge - 3" → "3" (a bare "3" works too)
 export const userNumber = (user: string) => user.split("-").pop()!.trim();
 
-// User n's email addresses (none if they have neither variable)
-const addressesOf = (n: string) =>
-  (Bun.env[`NOTIFY_EMAIL_${n}`] || Bun.env[`METRO_EMAIL_${n}`] || "")
-    .split(",")
-    .map((a) => a.trim())
-    .filter(Boolean);
+// User n's email address: their club login (none if METRO_EMAIL_<n> isn't set)
+const addressesOf = (n: string) => {
+  const email = Bun.env[`METRO_EMAIL_${n}`]?.trim();
+  return email ? [email] : [];
+};
 
 // Email only user n (used for /test results). Returns true if Resend accepted it.
 export function notify(user: string, subject: string, text: string, html?: string) {
@@ -23,21 +21,21 @@ export function notify(user: string, subject: string, text: string, html?: strin
   return send(addressesOf(n), `user ${n}`, subject, text, html);
 }
 
-// Email every user (everyone with a METRO_EMAIL_<n> or NOTIFY_EMAIL_<n>) in ONE email, all of them
+// Email every user (everyone with a METRO_EMAIL_<n>) in ONE email, all of them
 // in the same `to:`. Used for every booking email (confirmed or failed), so everyone knows what happened.
 export function notifyAll(subject: string, text: string, html?: string) {
   const users = new Set(
-    Object.keys(Bun.env).flatMap((k) => k.match(/^(?:METRO|NOTIFY)_EMAIL_(\d+)$/)?.[1] ?? []),
+    Object.keys(Bun.env).flatMap((k) => k.match(/^METRO_EMAIL_(\d+)$/)?.[1] ?? []),
   );
   const to = [...new Set([...users].flatMap(addressesOf))];
-  return send(to, `users ${[...users].sort().join(", ")}`, subject, text, html);
+  return send(to, `users ${[...users].toSorted().join(", ")}`, subject, text, html);
 }
 
 // Send one email to all addresses in `to`. Never throws: a failed email must not stop a booking.
 // Everything is run through redact(), so a password can never end up in an email.
 async function send(to: string[], who: string, subject: string, text: string, html?: string) {
   if (to.length === 0) {
-    console.log(`No email for ${who} (no NOTIFY_EMAIL_<n> or METRO_EMAIL_<n>)`);
+    console.log(`No email for ${who} (no METRO_EMAIL_<n>)`);
     return false;
   }
   if (!RESEND_API_KEY) {
