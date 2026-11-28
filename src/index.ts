@@ -1,6 +1,6 @@
 // First import: masks passwords in all console output
 import "./secrets";
-import { chromium } from "playwright";
+import { chromium, type Request } from "playwright";
 import { htmlSuccessEmail, plainTextSuccessEmail, successSubject } from "./email-templates";
 import { notify, notifyAll, userNumber } from "./notify";
 
@@ -43,6 +43,25 @@ async function book(
     const skip =
       SKIP_TYPES.includes(req.resourceType()) || TRACKERS.test(new URL(req.url()).hostname);
     return skip ? route.abort() : route.continue();
+  });
+  // Status + server time of each club page and data request, to tell a slow club (200 after 25 s)
+  // apart from a block (403/429). Path only: query strings can carry session tokens.
+  const sentAt = new Map<Request, number>();
+  const isClub = (req: Request) =>
+    ["document", "xhr", "fetch"].includes(req.resourceType()) &&
+    new URL(req.url()).hostname.includes("clubmetropolitan");
+  const describe = (req: Request) => {
+    const { hostname, pathname } = new URL(req.url());
+    return `${req.method()} ${hostname}${pathname} ${Date.now() - (sentAt.get(req) ?? Date.now())} ms`;
+  };
+  page.on("request", (req) => {
+    if (isClub(req)) sentAt.set(req, Date.now());
+  });
+  page.on("response", (res) => {
+    if (isClub(res.request())) console.log(`HTTP ${res.status()} ${describe(res.request())}`);
+  });
+  page.on("requestfailed", (req) => {
+    if (isClub(req)) console.log(`HTTP failed (${req.failure()?.errorText}) ${describe(req)}`);
   });
   try {
     // The club's site can hang just before a court opens, so retry the login while there's time.
