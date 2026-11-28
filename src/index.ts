@@ -1,38 +1,32 @@
-// First import: hides every password in all console output (Playwright errors can contain it)
+// First import: masks passwords in all console output
 import "./secrets";
 import { chromium } from "playwright";
 import { htmlSuccessEmail, plainTextSuccessEmail, successSubject } from "./email-templates";
 import { notify, notifyAll, userNumber } from "./notify";
 
-// Env vars. Each user's login is METRO_EMAIL_<n> / METRO_PASSWORD_<n>, n from the sheet ("jorge - 3").
-// Emails: see src/notify.ts.
 const { SHEET_URL, PORT } = Bun.env as Record<"SHEET_URL" | "PORT", string>;
 const TIMEOUT = 15000;
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-// The club opens each court exactly 72 h (3 days) before it starts: Sunday 13:00 opens Thursday 13:00.
-// cron-job.org calls /book every hour at :56; the bot books the sheet rows whose court opens at the next :00.
+// The club opens each court 72 h before it starts: Sunday 13:00 opens Thursday 13:00
 const OPENS_DAYS_BEFORE = 3;
-// Courts start at :00 and :30, so they also open at :00 and :30 (a :30 row needs a trigger at :26)
+// Courts start (and open) at :00 and :30; a :30 row needs a trigger at :26
 const SLOT_MINUTES = 30;
 // Click this long after the court opens, in case the club's clock is slightly behind ours
 const OPEN_BUFFER_MS = 250;
-// Start logging in this long before the court opens. 4 min = right when cron-job.org calls at :56.
-// Just before a court opens the club's site gets very slow (login and handoff took 40 s+), so start
-// early. Not earlier than :56: the club logs you out after 10 min without activity.
+// Log in at most this long before opening (= the :56 call): the club's site is slow right before
+// the hour, but logs you out after 10 min idle
 const LOGIN_BEFORE_MS = 240_000;
-// Only book when called at most this long before a court opens. Avoids accidental bookings.
+// Ignore /book calls earlier than this before an opening (avoids accidental bookings)
 const MAX_WAIT_MS = 10 * 60_000;
-// Not needed to book: skip them to load pages faster
+// Not needed to book: skipped so pages load faster
 const TRACKERS =
   /tiktok|facebook|google-analytics|googletagmanager|cloudflareinsights|cookieyes|fonts\.googleapis/;
 const SKIP_TYPES = ["image", "media", "font"];
 
 type Login = { email: string; password: string };
 
-// Book one court at hour "HH:MM", daysAhead days after today, clicking when it opens (opensAt, ms timestamp).
-// Without opensAt it's a dry run: only find the free court, never book.
-// Returns what happened (message, plus the booked date "DD/MM/YYYY" and court); throws a short
-// reason if it failed.
+// Book the first free court at `hour`, daysAhead days from today, clicking right after opensAt.
+// Without opensAt it's a dry run: find the court, never book. Throws a short reason on failure.
 async function book(
   login: Login,
   hour: string,
@@ -51,10 +45,8 @@ async function book(
     return skip ? route.abort() : route.continue();
   });
   try {
-    // Login (don't wait for the full page load, only for the HTML).
-    // Logged in = the bookings button exists (it's only on the profile page).
-    // Just before a court opens the club's site can hang (blank login page, password box not ready,
-    // profile taking 15 s+), so if a try fails, load the login page again while there's time left.
+    // The club's site can hang just before a court opens, so retry the login while there's time.
+    // Logged in = the bookings button, which is only on the profile page.
     const bookingsBtn = page.locator(".botonarea-item.bookings");
     for (let attempt = 1; ; attempt++) {
       try {
@@ -73,7 +65,6 @@ async function book(
         await bookingsBtn.waitFor({ state: "visible", timeout: TIMEOUT * 3 });
         break;
       } catch (err) {
-        // Give up after 3 tries, or when there's no time left to reach the padel page before it opens
         const tooLate = opensAt !== undefined && Date.now() > opensAt - 90_000;
         if (attempt >= 3 || tooLate) throw err;
         const reason = String((err as Error)?.message ?? err).split("\n")[0];
@@ -82,15 +73,13 @@ async function book(
     }
     console.log(`Logged in: ${page.url()}`);
 
-    // Cookie banner on the booking site: accept it whenever it shows up (it can cover buttons)
+    // The booking site's cookie banner can cover buttons
     await page.addLocatorHandler(page.locator("#btnCookiesTodas"), (btn) => btn.click());
 
-    // Go to the booking site (this button carries the session over).
-    // Handoff done = the sidebar's "Reserva de pista" menu exists (it's on every booking-site page).
+    // This button carries the session over to the booking site; #liReservas is on all its pages
     await bookingsBtn.click();
     await page.locator("#liReservas").waitFor({ state: "attached", timeout: TIMEOUT * 3 });
-    // Padel page: don't wait for the full load (it can hang), only for the date field.
-    // If the page gets stuck without it (seen right before a court opens), reload and try again.
+    // The padel page's full load can hang, and sometimes it never shows the date field: reload
     const dateField = page.locator("#dateAALL");
     for (let attempt = 1; ; attempt++) {
       const shown = await page
@@ -105,7 +94,6 @@ async function book(
           () => false,
         );
       if (shown) break;
-      // Give up after 4 tries, or when the court is about to open (no time left to book)
       const tooLate = opensAt !== undefined && Date.now() > opensAt - 20_000;
       if (attempt >= 4 || tooLate) {
         throw new Error(`Padel page never showed the date field (${attempt} tries)`);
@@ -114,27 +102,25 @@ async function book(
     }
     console.log("On booking paddle page");
 
-    // Date: open the calendar. Its script may not be ready yet, so click until it shows.
+    // The calendar's script may not be ready yet, so click until it opens
     const today = page.locator("td.day.today");
     for (let i = 0; i < 15 && !(await today.isVisible()); i++) {
       await dateField.click({ timeout: TIMEOUT });
       await today.waitFor({ state: "visible", timeout: 2000 }).catch(() => {});
     }
-    // Today's cell + daysAhead
     const dayCell = today.locator(`xpath=following::td[${daysAhead}]`);
     const date = await dayCell.getAttribute("data-day", { timeout: TIMEOUT });
     await dayCell.click();
     await page.waitForSelector(".hour-collapse", { timeout: TIMEOUT });
     console.log(`Date selected: ${date}`);
 
-    // Hour: first free court at that hour
     const hourBtn = page
       .locator(`[data-content="${hour}"]:not([disabled]):not(.disabled):visible`)
       .first();
     const pista = await hourBtn.innerHTML({ timeout: TIMEOUT }).then(
       (html) => html.trim(),
       async (err) => {
-        // Show what the page has, to tell "no free court" apart from "wrong selector"
+        // Tells "no free court" apart from "wrong selector"
         const hours = await page
           .locator("[data-content]")
           .evaluateAll((els) =>
@@ -154,7 +140,6 @@ async function book(
       return { message, date: date ?? "", pista };
     }
 
-    // Wait until the court opens + buffer, to the millisecond. If it's already open, book now.
     const msToOpen = Math.max(0, opensAt + OPEN_BUFFER_MS - Date.now());
     console.log(
       `Waiting ${(msToOpen / 1000).toFixed(3)}s until it opens at ${madridTime(opensAt)}`,
@@ -162,7 +147,6 @@ async function book(
     await Bun.sleep(msToOpen);
     console.log(`Booking at ${madridTime(Date.now())} Madrid`);
 
-    // Book
     await hourBtn.click();
     await page.click("#btnReserva", { timeout: TIMEOUT });
     await page.click("#btnConfirmar", { timeout: TIMEOUT });
@@ -174,7 +158,6 @@ async function book(
     return { message, date: date ?? "", pista };
   } catch (err) {
     console.error("Book failed:", err);
-    // What the page shows instead (error message, captcha, other URL...)
     const title = await page.title().catch(() => "?");
     const text = await page
       .locator("body")
@@ -184,7 +167,7 @@ async function book(
     console.error(`Page text: ${text.replace(/\s+/g, " ").slice(0, 1000)}`);
     await page.screenshot({ path: "/tmp/fail.png", fullPage: true }).catch(() => {});
     process.exitCode = 1;
-    // Short reason for the email: the error's first line + what the club page says
+    // For the email: the error's first line + what the club page says
     const reason = String((err as Error)?.message ?? err).split("\n")[0];
     const pageText = text.replace(/\s+/g, " ").trim().slice(-300);
     throw new Error(`${reason}\nClub page: ${pageText || "(empty)"}\nAt: ${page.url()}`, {
@@ -195,7 +178,6 @@ async function book(
   }
 }
 
-// Madrid wall-clock parts of time t (ms timestamp)
 function madridParts(t: number) {
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Europe/Madrid",
@@ -218,7 +200,6 @@ function madridParts(t: number) {
   };
 }
 
-// "12:57:30.250" in Madrid time
 function madridTime(t: number) {
   return new Date(t).toLocaleTimeString("en-GB", {
     timeZone: "Europe/Madrid",
@@ -232,25 +213,23 @@ function madridTime(t: number) {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-// The next court opening after now: when it opens (opensAt) and the court it opens (day + hour,
-// 3 days later). E.g. called Thursday 12:56 → opens Thursday 13:00, court Sunday 13:00.
+// The next opening and the court it opens, e.g. Thursday 12:56 → opens 13:00, court Sunday 13:00
 function nextOpening(now = Date.now()) {
   const m = madridParts(now);
   const secOfDay = m.hour * 3600 + m.minute * 60 + m.second;
   const openSec = (Math.floor(secOfDay / (SLOT_MINUTES * 60)) + 1) * SLOT_MINUTES * 60;
   const opensAt = now - (now % 1000) + (openSec - secOfDay) * 1000;
-  // Same clock time, 3 days later (date math on a UTC date, so month ends roll over correctly)
+  // UTC date math, so month ends roll over correctly
   const court = new Date(Date.UTC(m.year, m.month - 1, m.day + OPENS_DAYS_BEFORE) + openSec * 1000);
   return {
     opensAt,
     day: DAYS[court.getUTCDay()]!,
     hour: `${pad(court.getUTCHours())}:${pad(court.getUTCMinutes())}`,
-    // Calendar days from today: 3, or 4 when it opens at 00:00 tomorrow
+    // 4 when it opens at 00:00 tomorrow
     daysAhead: OPENS_DAYS_BEFORE + (openSec >= 24 * 3600 ? 1 : 0),
   };
 }
 
-// User "jorge - 3" → METRO_EMAIL_3 / METRO_PASSWORD_3
 function loginFor(user: string): Login {
   const n = userNumber(user);
   const email = Bun.env[`METRO_EMAIL_${n}`];
@@ -267,14 +246,13 @@ async function readSheet() {
   return csv
     .trim()
     .split(/\r?\n/)
-    .slice(1) // skip header
+    .slice(1)
     .map((line) => {
       const [user = "", day = "", hour = ""] = line.split(",").map((cell) => cell.trim());
       return { user, day, hour: hour.padStart(5, "0") }; // "7:00" → "07:00"
     });
 }
 
-// Book the sheet rows whose court opens next, if any
 async function run() {
   try {
     const next = nextOpening();
@@ -291,15 +269,14 @@ async function run() {
       console.log(`Target: ${r.user}, ${r.day} at ${r.hour} (opens ${madridTime(next.opensAt)})`);
     }
 
-    // Logging in right away could leave the session idle for minutes before the court opens,
-    // and the club may expire it. So wait until LOGIN_BEFORE_MS before it opens.
+    // Called before :56: wait, or the club logs the idle session out
     const msToLogin = next.opensAt - LOGIN_BEFORE_MS - Date.now();
     if (msToLogin > 0) {
       console.log(`Waiting ${(msToLogin / 1000).toFixed(1)}s to log in`);
       await Bun.sleep(msToLogin);
     }
 
-    // Normally one row. If several users want the same court time, book them all at once.
+    // Several users at the same time: book them all at once
     await Promise.all(
       matches.map(async (r) => {
         const court = `${r.day} ${r.hour}`;
@@ -310,8 +287,6 @@ async function run() {
             next.daysAhead,
             next.opensAt,
           );
-          // Same email as the club's own confirmation, with the sheet user's name ("jorge - 3" → "jorge").
-          // Sent to every user, so everyone knows which court was booked (failures too).
           const vars = { name: r.user.split("-")[0]!.trim(), pista, date, hour: r.hour };
           await notifyAll(
             successSubject(vars),
@@ -330,16 +305,13 @@ async function run() {
   }
 }
 
-// Only book when a court opens within MAX_WAIT_MS (the trigger fires at :56). Avoids accidental bookings.
 function isJustBeforeOpening() {
   return nextOpening().opensAt - Date.now() <= MAX_WAIT_MS;
 }
 
-// Test: log in as user n and find a free court tomorrow at 07:00 (usually free), without booking.
-// Also emails the result, so it checks the email setup too.
+// Dry run as user n: tomorrow 07:00 is usually free. Emails the result, to check emails too.
 const TEST_HOUR = "07:00";
-// Test emails only go to user 3 (jorge, who runs the tests), whichever user is tested.
-// The other users only get real booking emails, so testing doesn't spam them.
+// Test emails only go to user 3 (jorge runs the tests), so the others aren't spammed
 const TEST_EMAIL_USER = "3";
 const test = async (n: string) => {
   try {
@@ -352,19 +324,18 @@ const test = async (n: string) => {
   }
 };
 
-// --now: run once locally (skips the time check), then exit
+// Local runs: --now (skips the time check), --test <n>
 if (Bun.argv.includes("--now")) {
   await run();
   process.exit();
 }
-// --test <n>: run the test locally as user n, then exit
 if (Bun.argv.includes("--test")) {
   await test(Bun.argv[Bun.argv.indexOf("--test") + 1] ?? "");
   process.exit();
 }
 
-// Server: an outside timer calls GET /book every hour at :56 Madrid.
-// The request wakes the service (Railway serverless), we answer at once and book in the background.
+// cron-job.org calls /book every hour at :56 Madrid. It wakes the service (Railway serverless);
+// we answer at once and book in the background.
 let running = false;
 Bun.serve({
   port: Number(PORT) || 3000,
@@ -374,7 +345,7 @@ Bun.serve({
       if (running) return new Response("Already running");
 
       running = true;
-      // Safety: if a run hangs for 20 min, exit (Railway restarts us) so the next hour isn't blocked
+      // A run hung for 20 min: exit (Railway restarts us) so the next hour isn't blocked
       const killer = setTimeout(() => process.exit(1), 20 * 60 * 1000);
       run().finally(() => {
         clearTimeout(killer);
@@ -382,7 +353,6 @@ Bun.serve({
       });
       return new Response("Started");
     },
-    // Test on demand as user n: /test?user=3 (check the logs for "Test OK")
     "/test": (req) => {
       const n = new URL(req.url).searchParams.get("user") ?? "";
       try {
@@ -396,11 +366,11 @@ Bun.serve({
       return new Response(`Test started for user ${n}`);
     },
   },
-  fetch: () => new Response("OK"), // anything else: health check
+  fetch: () => new Response("OK"), // health check
 });
 console.log(`Listening on port ${Number(PORT) || 3000}`);
 
-// TEST_ON_START=<n>: run the test as user n on every boot (so each deploy checks itself). Remove it after.
+// TEST_ON_START=<n> tests on every boot. Remove it after: a boot during a :56 call skips that booking.
 if (Bun.env.TEST_ON_START && !running) {
   running = true;
   test(Bun.env.TEST_ON_START).finally(() => (running = false));

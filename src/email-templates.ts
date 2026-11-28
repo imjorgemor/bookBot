@@ -1,6 +1,4 @@
-// Booking confirmation email (success only), ported from imjorgemor/sunnyproject
-// apps/bot/src/email-templates.ts: club-styled HTML (logo header, hero image, Spanish
-// "Estimado socio…" body, social-icon footer) plus a plain-text version.
+// Booking confirmation email in the club's own style, plus a plain-text version
 
 const CLUB_LOGO_HEADER = "http://clubmetropolitan.net/img/mailing/logo-header.jpg";
 const CLUB_HERO =

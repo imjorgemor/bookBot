@@ -1,7 +1,5 @@
-// Never print or email a password.
-// Playwright errors include what the bot was typing (e.g. `fill("<the password>")`), so printing an
-// error can leak it. This file replaces every METRO_PASSWORD_<n> value with *** in every console line,
-// and notify.ts runs every email through redact() too. Import it before anything else logs.
+// Playwright errors include typed text (`fill("<password>")`), so mask every METRO_PASSWORD_<n>
+// as *** in all console output (and in emails, via redact()). Import before anything logs.
 const PASSWORDS = Object.entries(Bun.env)
   .filter(([key, value]) => /^METRO_PASSWORD_\d+$/.test(key) && value)
   .map(([, value]) => value!);

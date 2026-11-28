@@ -1,28 +1,26 @@
-// Emails via Resend: RESEND_API_KEY. Each user n gets emails at their club login, METRO_EMAIL_<n>.
+// Emails via Resend, to each user's club login METRO_EMAIL_<n>
 import { redact } from "./secrets";
 
 const { RESEND_API_KEY, NOTIFY_FROM } = Bun.env;
 
-// Sender on the domain verified in Resend (NOTIFY_FROM overrides it)
+// On the domain verified in Resend
 const DEFAULT_FROM = "bookBot <bot@paravosotrosjugadores.xyz>";
 
 // User "jorge - 3" → "3" (a bare "3" works too)
 export const userNumber = (user: string) => user.split("-").pop()!.trim();
 
-// User n's email address: their club login (none if METRO_EMAIL_<n> isn't set)
 const addressesOf = (n: string) => {
   const email = Bun.env[`METRO_EMAIL_${n}`]?.trim();
   return email ? [email] : [];
 };
 
-// Email only user n (used for /test results). Returns true if Resend accepted it.
+// Only user n (for /test results)
 export function notify(user: string, subject: string, text: string, html?: string) {
   const n = userNumber(user);
   return send(addressesOf(n), `user ${n}`, subject, text, html);
 }
 
-// Email every user (everyone with a METRO_EMAIL_<n>) in ONE email, all of them
-// in the same `to:`. Used for every booking email (confirmed or failed), so everyone knows what happened.
+// Every user in ONE email, all in the same `to:` (booking results)
 export function notifyAll(subject: string, text: string, html?: string) {
   const users = new Set(
     Object.keys(Bun.env).flatMap((k) => k.match(/^METRO_EMAIL_(\d+)$/)?.[1] ?? []),
@@ -31,8 +29,7 @@ export function notifyAll(subject: string, text: string, html?: string) {
   return send(to, `users ${[...users].toSorted().join(", ")}`, subject, text, html);
 }
 
-// Send one email to all addresses in `to`. Never throws: a failed email must not stop a booking.
-// Everything is run through redact(), so a password can never end up in an email.
+// Never throws: a failed email must not stop a booking
 async function send(to: string[], who: string, subject: string, text: string, html?: string) {
   if (to.length === 0) {
     console.log(`No email for ${who} (no METRO_EMAIL_<n>)`);
