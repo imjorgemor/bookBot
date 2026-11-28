@@ -1,3 +1,5 @@
+// First import: hides every password in all console output (Playwright errors can contain it)
+import "./secrets";
 import { chromium } from "playwright";
 import { htmlSuccessEmail, plainTextSuccessEmail, successSubject } from "./email-templates";
 import { notify, notifyAll, userNumber } from "./notify";
